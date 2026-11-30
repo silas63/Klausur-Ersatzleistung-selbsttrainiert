@@ -6,12 +6,93 @@ import tensorflow as tf
 from tensorflow.keras import layers, models
 from tensorflow.keras.applications import MobileNetV2
 
-st.set_page_config(page_title="Modell-Analyse", layout="centered")
-st.title("Bildklassifikation mit Teachable-Machine-Modell")
-
 MODEL_PATH = "keras_model.h5"
 LABELS_PATH = "labels.txt"
 IMG_SIZE = (224, 224)
+
+st.set_page_config(
+    page_title="KI-Bildklassifikation",
+    page_icon="🔍",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown(
+    """
+    <style>
+        .main .block-container {
+            padding-top: 2rem;
+            padding-bottom: 2.5rem;
+            max-width: 1120px;
+        }
+        .hero-box {
+            background: linear-gradient(135deg, #111827 0%, #1f2937 60%, #0f766e 100%);
+            padding: 1.6rem 2rem;
+            border-radius: 16px;
+            color: #ffffff;
+            margin-bottom: 1.5rem;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.14);
+        }
+        .hero-box h1 {
+            margin: 0 0 0.35rem 0;
+            font-size: 1.9rem;
+            font-weight: 700;
+            color: #ffffff;
+        }
+        .hero-box p {
+            margin: 0;
+            font-size: 1rem;
+            color: #d1fae5;
+        }
+        .result-card {
+            background: #ffffff;
+            border: 1px solid #e5e7eb;
+            border-left: 6px solid #0d9488;
+            border-radius: 14px;
+            padding: 1.3rem 1.5rem;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+            margin-bottom: 1rem;
+        }
+        .result-label {
+            font-size: 0.85rem;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: #6b7280;
+            font-weight: 700;
+            margin-bottom: 0.25rem;
+        }
+        .result-class {
+            font-size: 1.75rem;
+            font-weight: 800;
+            color: #111827;
+            margin: 0 0 0.4rem 0;
+        }
+        .result-conf {
+            font-size: 1.05rem;
+            font-weight: 600;
+            color: #0f766e;
+        }
+        .class-row {
+            background: #f9fafb;
+            border: 1px solid #eef2f6;
+            border-radius: 10px;
+            padding: 0.7rem 0.9rem;
+            margin-bottom: 0.55rem;
+        }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    """
+    <div class="hero-box">
+        <h1>KI-Bildanalyse & Klassifikation</h1>
+        <p>Lade ein Bild hoch, um es automatisch mit deinem trainierten Teachable-Machine-Modell auszuwerten.</p>
+    </div>
+    """,
+    unsafe_allow_html=True,
+)
 
 
 def get_num_classes_from_h5(model_path: str) -> int:
@@ -35,10 +116,7 @@ def get_num_classes_from_h5(model_path: str) -> int:
 
 
 def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> None:
-  """Lädt Gewichte aus der alten Keras-2.4-.h5-Struktur robust in das neu aufgebaute Modell."""
   model.load_weights(model_path, by_name=True, skip_mismatch=True)
-
-  # Zusätzliches gezieltes Mapping für dense_Dense1 / dense_Dense2, falls abweichend benannt
   try:
     with h5py.File(model_path, "r") as f:
       mw = f.get("model_weights")
@@ -76,7 +154,6 @@ def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> None:
 @st.cache_resource
 def load_classifier_model(model_path: str):
   num_classes = get_num_classes_from_h5(model_path)
-
   base_model = MobileNetV2(
       input_shape=(224, 224, 3), include_top=False, weights="imagenet"
   )
@@ -128,27 +205,95 @@ except Exception as e:
   st.error(f"Fehler beim Laden des Modells ({MODEL_PATH}): {e}")
   st.stop()
 
-uploaded_file = st.file_uploader(
-    "Bild hochladen", type=["jpg", "jpeg", "png", "webp"]
-)
+with st.sidebar:
+  st.header("Modell-Infos")
+  st.metric("Anzahl Klassen", num_classes)
+  st.metric("Eingabegröße", f"{IMG_SIZE[0]} × {IMG_SIZE[1]} px")
+  st.markdown("**Erkannte Klassen:**")
+  for lbl in labels:
+    st.markdown(f"- {lbl}")
+  st.divider()
+  show_chart = st.toggle("Verteilungsdiagramm anzeigen", value=True)
 
-if uploaded_file is not None:
-  image = Image.open(uploaded_file)
-  st.image(image, caption="Hochgeladenes Bild", use_container_width=True)
+col_left, col_right = st.columns([1.05, 1.15], gap="large")
 
-  input_tensor = preprocess_image(image)
-  predictions = model.predict(input_tensor, verbose=0)[0]
+with col_left:
+  st.subheader("1. Bild auswählen")
+  uploaded_file = st.file_uploader(
+      "Datei hochladen (JPG, PNG, WEBP)",
+      type=["jpg", "jpeg", "png", "webp"],
+      label_visibility="collapsed",
+  )
 
-  if not np.isclose(np.sum(predictions), 1.0, atol=1e-2):
-    exp_preds = np.exp(predictions - np.max(predictions))
-    predictions = exp_preds / np.sum(exp_preds)
+  if uploaded_file is not None:
+    image = Image.open(uploaded_file)
+    st.image(
+        image,
+        caption=f"Vorschau: {uploaded_file.name}",
+        use_container_width=True,
+    )
+  else:
+    st.info(
+        "Wähle links oben ein Bild aus, um die Klassifikation zu starten."
+    )
 
-  top_idx = int(np.argmax(predictions))
-  st.subheader(f"Ergebnis: {labels[top_idx]}")
-  st.write(f"Wahrscheinlichkeit: **{predictions[top_idx] * 100:.2f} %**")
+with col_right:
+  st.subheader("2. Analyseergebnis")
+  if uploaded_file is not None:
+    with st.spinner("Analysiere Bild..."):
+      input_tensor = preprocess_image(image)
+      predictions = model.predict(input_tensor, verbose=0)[0]
 
-  st.markdown("### Alle Klassen")
-  for idx in np.argsort(predictions)[::-1]:
-    prob = float(predictions[idx])
-    st.write(f"**{labels[idx]}** – {prob * 100:.2f} %")
-    st.progress(min(max(prob, 0.0), 1.0))
+      if not np.isclose(np.sum(predictions), 1.0, atol=1e-2):
+        exp_preds = np.exp(predictions - np.max(predictions))
+        predictions = exp_preds / np.sum(exp_preds)
+
+    sorted_indices = np.argsort(predictions)[::-1]
+    top_idx = int(sorted_indices[0])
+    second_idx = int(sorted_indices[1]) if len(sorted_indices) > 1 else top_idx
+    top_prob = float(predictions[top_idx]) * 100.0
+    second_prob = float(predictions[second_idx]) * 100.0
+
+    st.markdown(
+        f"""
+        <div class="result-card">
+            <div class="result-label">Top-Vorhersage</div>
+            <div class="result-class">{labels[top_idx]}</div>
+            <div class="result-conf">Konfidenz: {top_prob:.2f} %</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    m1, m2 = st.columns(2)
+    m1.metric("Beste Klasse", f"{top_prob:.1f} %")
+    m2.metric(
+        "Zweite Klasse",
+        labels[second_idx] if len(sorted_indices) > 1 else "-",
+        delta=f"{second_prob:.1f} %",
+    )
+
+    st.markdown("#### Wahrscheinlichkeiten im Detail")
+    for rank, idx in enumerate(sorted_indices, start=1):
+      prob = float(predictions[idx])
+      st.markdown(f"**{rank}. {labels[idx]}** — `{prob * 100:.2f} %`")
+      st.progress(min(max(prob, 0.0), 1.0))
+
+    if show_chart:
+      st.markdown("#### Vergleich aller Klassen")
+      chart_data = {
+          labels[i]: round(float(predictions[i]) * 100.0, 2)
+          for i in sorted_indices
+      }
+      st.bar_chart(chart_data, height=240)
+  else:
+    st.markdown(
+        """
+        <div class="result-card">
+            <div class="result-label">Bereit</div>
+            <div class="result-class">Kein Bild geladen</div>
+            <div class="result-conf">Lade links ein Bild hoch, um Ergebnisse und Kennzahlen zu sehen.</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
