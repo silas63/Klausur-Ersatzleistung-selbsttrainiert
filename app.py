@@ -12,72 +12,77 @@ IMG_SIZE = (224, 224)
 
 st.set_page_config(
     page_title="KI-Bildklassifikation",
-    page_icon="🔍",
-    layout="wide",
-    initial_sidebar_state="expanded",
+    page_icon="🌿",
+    layout="centered",
+    initial_sidebar_state="collapsed",
 )
 
 st.markdown(
     """
     <style>
+        [data-testid="stSidebar"],
+        [data-testid="collapsedControl"] {
+            display: none !important;
+        }
+        .stApp {
+            background-color: #f3f9f5;
+        }
         .main .block-container {
-            padding-top: 2rem;
-            padding-bottom: 2.5rem;
-            max-width: 1120px;
+            padding-top: 2.2rem;
+            padding-bottom: 3rem;
+            max-width: 780px;
         }
-        .hero-box {
-            background: linear-gradient(135deg, #111827 0%, #1f2937 60%, #0f766e 100%);
-            padding: 1.6rem 2rem;
-            border-radius: 16px;
+        .green-header {
+            background: linear-gradient(135deg, #14532d 0%, #15803d 55%, #16a34a 100%);
+            border-radius: 18px;
+            padding: 1.6rem 1.8rem;
             color: #ffffff;
-            margin-bottom: 1.5rem;
-            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.14);
+            margin-bottom: 1.4rem;
+            box-shadow: 0 10px 24px rgba(21, 128, 61, 0.16);
         }
-        .hero-box h1 {
+        .green-header h1 {
             margin: 0 0 0.35rem 0;
-            font-size: 1.9rem;
+            font-size: 1.8rem;
             font-weight: 700;
             color: #ffffff;
         }
-        .hero-box p {
+        .green-header p {
             margin: 0;
-            font-size: 1rem;
-            color: #d1fae5;
+            font-size: 0.98rem;
+            color: #dcfce7;
         }
-        .result-card {
+        .clean-card {
             background: #ffffff;
-            border: 1px solid #e5e7eb;
-            border-left: 6px solid #0d9488;
+            border: 1px solid #bbf7d0;
+            border-left: 5px solid #16a34a;
             border-radius: 14px;
-            padding: 1.3rem 1.5rem;
-            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
-            margin-bottom: 1rem;
+            padding: 1.25rem 1.4rem;
+            margin-top: 1rem;
+            margin-bottom: 1.2rem;
+            box-shadow: 0 4px 14px rgba(20, 83, 45, 0.06);
         }
-        .result-label {
-            font-size: 0.85rem;
-            text-transform: uppercase;
-            letter-spacing: 0.06em;
-            color: #6b7280;
+        .clean-kicker {
+            font-size: 0.78rem;
             font-weight: 700;
-            margin-bottom: 0.25rem;
+            letter-spacing: 0.07em;
+            text-transform: uppercase;
+            color: #15803d;
+            margin-bottom: 0.2rem;
         }
-        .result-class {
-            font-size: 1.75rem;
+        .clean-title {
+            font-size: 1.65rem;
             font-weight: 800;
-            color: #111827;
-            margin: 0 0 0.4rem 0;
+            color: #052e16;
+            margin: 0 0 0.25rem 0;
         }
-        .result-conf {
-            font-size: 1.05rem;
+        .clean-sub {
+            font-size: 1rem;
             font-weight: 600;
-            color: #0f766e;
+            color: #166534;
+            margin: 0;
         }
-        .class-row {
-            background: #f9fafb;
-            border: 1px solid #eef2f6;
-            border-radius: 10px;
-            padding: 0.7rem 0.9rem;
-            margin-bottom: 0.55rem;
+        .stProgress > div > div > div > div {
+            background-color: #16a34a;
         }
     </style>
     """,
@@ -86,9 +91,9 @@ st.markdown(
 
 st.markdown(
     """
-    <div class="hero-box">
-        <h1>KI-Bildanalyse & Klassifikation</h1>
-        <p>Lade ein Bild hoch, um es automatisch mit deinem trainierten Teachable-Machine-Modell auszuwerten.</p>
+    <div class="green-header">
+        <h1>KI-Bildklassifikation</h1>
+        <p>Bild hochladen und direkt mit deinem Modell auswerten.</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -205,95 +210,39 @@ except Exception as e:
   st.error(f"Fehler beim Laden des Modells ({MODEL_PATH}): {e}")
   st.stop()
 
-with st.sidebar:
-  st.header("Modell-Infos")
-  st.metric("Anzahl Klassen", num_classes)
-  st.metric("Eingabegröße", f"{IMG_SIZE[0]} × {IMG_SIZE[1]} px")
-  st.markdown("**Erkannte Klassen:**")
-  for lbl in labels:
-    st.markdown(f"- {lbl}")
-  st.divider()
-  show_chart = st.toggle("Verteilungsdiagramm anzeigen", value=True)
+uploaded_file = st.file_uploader(
+    "Bild hochladen",
+    type=["jpg", "jpeg", "png", "webp"],
+)
 
-col_left, col_right = st.columns([1.05, 1.15], gap="large")
+if uploaded_file is not None:
+  image = Image.open(uploaded_file)
+  st.image(image, caption=uploaded_file.name, use_container_width=True)
 
-with col_left:
-  st.subheader("1. Bild auswählen")
-  uploaded_file = st.file_uploader(
-      "Datei hochladen (JPG, PNG, WEBP)",
-      type=["jpg", "jpeg", "png", "webp"],
-      label_visibility="collapsed",
+  with st.spinner("Analysiere..."):
+    input_tensor = preprocess_image(image)
+    predictions = model.predict(input_tensor, verbose=0)[0]
+
+    if not np.isclose(np.sum(predictions), 1.0, atol=1e-2):
+      exp_preds = np.exp(predictions - np.max(predictions))
+      predictions = exp_preds / np.sum(exp_preds)
+
+  sorted_indices = np.argsort(predictions)[::-1]
+  top_idx = int(sorted_indices[0])
+  top_prob = float(predictions[top_idx]) * 100.0
+
+  st.markdown(
+      f"""
+      <div class="clean-card">
+          <div class="clean-kicker">Ergebnis</div>
+          <div class="clean-title">{labels[top_idx]}</div>
+          <div class="clean-sub">Wahrscheinlichkeit: {top_prob:.2f} %</div>
+      </div>
+      """,
+      unsafe_allow_html=True,
   )
 
-  if uploaded_file is not None:
-    image = Image.open(uploaded_file)
-    st.image(
-        image,
-        caption=f"Vorschau: {uploaded_file.name}",
-        use_container_width=True,
-    )
-  else:
-    st.info(
-        "Wähle links oben ein Bild aus, um die Klassifikation zu starten."
-    )
-
-with col_right:
-  st.subheader("2. Analyseergebnis")
-  if uploaded_file is not None:
-    with st.spinner("Analysiere Bild..."):
-      input_tensor = preprocess_image(image)
-      predictions = model.predict(input_tensor, verbose=0)[0]
-
-      if not np.isclose(np.sum(predictions), 1.0, atol=1e-2):
-        exp_preds = np.exp(predictions - np.max(predictions))
-        predictions = exp_preds / np.sum(exp_preds)
-
-    sorted_indices = np.argsort(predictions)[::-1]
-    top_idx = int(sorted_indices[0])
-    second_idx = int(sorted_indices[1]) if len(sorted_indices) > 1 else top_idx
-    top_prob = float(predictions[top_idx]) * 100.0
-    second_prob = float(predictions[second_idx]) * 100.0
-
-    st.markdown(
-        f"""
-        <div class="result-card">
-            <div class="result-label">Top-Vorhersage</div>
-            <div class="result-class">{labels[top_idx]}</div>
-            <div class="result-conf">Konfidenz: {top_prob:.2f} %</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    m1, m2 = st.columns(2)
-    m1.metric("Beste Klasse", f"{top_prob:.1f} %")
-    m2.metric(
-        "Zweite Klasse",
-        labels[second_idx] if len(sorted_indices) > 1 else "-",
-        delta=f"{second_prob:.1f} %",
-    )
-
-    st.markdown("#### Wahrscheinlichkeiten im Detail")
-    for rank, idx in enumerate(sorted_indices, start=1):
-      prob = float(predictions[idx])
-      st.markdown(f"**{rank}. {labels[idx]}** — `{prob * 100:.2f} %`")
-      st.progress(min(max(prob, 0.0), 1.0))
-
-    if show_chart:
-      st.markdown("#### Vergleich aller Klassen")
-      chart_data = {
-          labels[i]: round(float(predictions[i]) * 100.0, 2)
-          for i in sorted_indices
-      }
-      st.bar_chart(chart_data, height=240)
-  else:
-    st.markdown(
-        """
-        <div class="result-card">
-            <div class="result-label">Bereit</div>
-            <div class="result-class">Kein Bild geladen</div>
-            <div class="result-conf">Lade links ein Bild hoch, um Ergebnisse und Kennzahlen zu sehen.</div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+  for idx in sorted_indices:
+    prob = float(predictions[idx])
+    st.markdown(f"**{labels[idx]}** — {prob * 100:.2f} %")
+    st.progress(min(max(prob, 0.0), 1.0))
