@@ -10,8 +10,44 @@ MODEL_PATH = "keras_model.h5"
 LABELS_PATH = "labels.txt"
 IMG_SIZE = (224, 224)
 
+DEFAULT_CLASSES = [
+    "Raps",
+    "Rose",
+    "Geflecktes Lungenkraut",
+    "Zweiblättriges Schattenblümchen",
+    "Unbekannt",
+]
+
+PLANT_INFO = {
+    "Raps": {
+        "beschreibung": "Gelb blühende Kulturpflanze (Brassica napus) mit typischen vierzähligen Kreuzblüten und wechselständigen Blättern.",
+        "pflege": "Bevorzugt nährstoffreiche, tiefgründige Böden und volle Sonne; im Garten meist als ein- bzw. zweijährige Kultur genutzt.",
+        "giftigkeit": "In großen Mengen roh ungünstig (Glucosinolate/Erucasäure bei Wild-/Futterformen), im Alltag aber keine klassische Hochgiftpflanze; Samen sind als Rapsöl bekannt.",
+    },
+    "Rose": {
+        "beschreibung": "Verholzende Zier- und Wildpflanze (Rosa) mit meist bedornten Trieben, gefiederten Blättern und vielschichtigen Blüten.",
+        "pflege": "Sonniger bis halbschattiger Standort, humoser und durchlässiger Boden, regelmäßiges Gießen bei Trockenheit sowie Rückschnitt im Frühjahr.",
+        "giftigkeit": "Für Menschen und Haustiere weitgehend ungiftig; Stacheln können jedoch mechanische Verletzungen verursachen und Hagebuttenkerne bei Tieren Reizungen auslösen.",
+    },
+    "Geflecktes Lungenkraut": {
+        "beschreibung": "Frühlingsblüher (Pulmonaria officinalis) mit weißlich gefleckten Grundblättern und Blüten, die von Rosa zu Blau wechseln.",
+        "pflege": "Halbschattiger bis schattiger Standort mit gleichmäßig frischem, humosem Waldboden; breitet sich bodendeckend aus.",
+        "giftigkeit": "Enthält Pyrrolizidinalkaloide in geringen Mengen – daher nicht zum unkontrollierten Verzehr oder als Eigenmedikation geeignet.",
+    },
+    "Zweiblättriges Schattenblümchen": {
+        "beschreibung": "Zarte Waldpflanze (Maianthemum bifolium) mit meist zwei herzförmigen Blättern und weißen, duftenden Blütentrauben im Frühjahr.",
+        "pflege": "Schattiger bis halbschattiger Standort auf humosem, frischem Boden; ideal für naturnahe Schattenbeete.",
+        "giftigkeit": "Leicht giftig (besonders die roten Beeren und Pflanzenteile); bei Kindern und Haustieren kann Verzehr Magen-Darm-Beschwerden auslösen.",
+    },
+    "Unbekannt": {
+        "beschreibung": "Das Bild passt keiner der vier trainierten Pflanzenarten zuverlässig genug oder zeigt ein unklare Motiv.",
+        "pflege": "Keine Pflegeempfehlung möglich, da die Art nicht sicher bestimmt wurde.",
+        "giftigkeit": "Vorsicht: Unbekannte Wild- oder Zierpflanzen niemals roh probieren oder an Tiere verfüttern.",
+    },
+}
+
 st.set_page_config(
-    page_title="KI-Bildklassifikation",
+    page_title="PlantScan",
     page_icon="🌿",
     layout="centered",
     initial_sidebar_state="collapsed",
@@ -25,61 +61,79 @@ st.markdown(
             display: none !important;
         }
         .stApp {
-            background-color: #f3f9f5;
+            background: linear-gradient(180deg, #eef8f1 0%, #f7fcf9 100%);
         }
         .main .block-container {
-            padding-top: 2.2rem;
+            padding-top: 2rem;
             padding-bottom: 3rem;
-            max-width: 780px;
+            max-width: 760px;
         }
-        .green-header {
-            background: linear-gradient(135deg, #14532d 0%, #15803d 55%, #16a34a 100%);
-            border-radius: 18px;
+        .plant-hero {
+            background: linear-gradient(135deg, #14532d 0%, #15803d 60%, #22c55e 100%);
+            border-radius: 20px;
             padding: 1.6rem 1.8rem;
             color: #ffffff;
             margin-bottom: 1.4rem;
-            box-shadow: 0 10px 24px rgba(21, 128, 61, 0.16);
+            box-shadow: 0 12px 28px rgba(20, 83, 45, 0.16);
         }
-        .green-header h1 {
-            margin: 0 0 0.35rem 0;
-            font-size: 1.8rem;
-            font-weight: 700;
+        .plant-hero h1 {
+            margin: 0 0 0.3rem 0;
+            font-size: 1.9rem;
+            font-weight: 800;
             color: #ffffff;
         }
-        .green-header p {
+        .plant-hero p {
             margin: 0;
             font-size: 0.98rem;
             color: #dcfce7;
         }
-        .clean-card {
+        .result-box {
             background: #ffffff;
             border: 1px solid #bbf7d0;
-            border-left: 5px solid #16a34a;
-            border-radius: 14px;
-            padding: 1.25rem 1.4rem;
-            margin-top: 1rem;
-            margin-bottom: 1.2rem;
-            box-shadow: 0 4px 14px rgba(20, 83, 45, 0.06);
+            border-left: 6px solid #16a34a;
+            border-radius: 16px;
+            padding: 1.3rem 1.5rem;
+            margin: 1rem 0 1.2rem 0;
+            box-shadow: 0 6px 18px rgba(20, 83, 45, 0.06);
         }
-        .clean-kicker {
+        .result-tag {
             font-size: 0.78rem;
             font-weight: 700;
-            letter-spacing: 0.07em;
+            letter-spacing: 0.08em;
             text-transform: uppercase;
             color: #15803d;
-            margin-bottom: 0.2rem;
+            margin-bottom: 0.25rem;
         }
-        .clean-title {
-            font-size: 1.65rem;
+        .result-name {
+            font-size: 1.7rem;
             font-weight: 800;
             color: #052e16;
             margin: 0 0 0.25rem 0;
         }
-        .clean-sub {
+        .result-prob {
             font-size: 1rem;
             font-weight: 600;
             color: #166534;
             margin: 0;
+        }
+        .info-card {
+            background: #ffffff;
+            border: 1px solid #dcfce7;
+            border-radius: 14px;
+            padding: 1rem 1.2rem;
+            margin-bottom: 0.85rem;
+            box-shadow: 0 3px 10px rgba(20, 83, 45, 0.04);
+        }
+        .info-card h4 {
+            margin: 0 0 0.35rem 0;
+            color: #14532d;
+            font-size: 1rem;
+        }
+        .info-card p {
+            margin: 0;
+            color: #1f2937;
+            font-size: 0.95rem;
+            line-height: 1.5;
         }
         .stProgress > div > div > div > div {
             background-color: #16a34a;
@@ -91,9 +145,9 @@ st.markdown(
 
 st.markdown(
     """
-    <div class="green-header">
-        <h1>KI-Bildklassifikation</h1>
-        <p>Bild hochladen und direkt mit deinem Modell auswerten.</p>
+    <div class="plant-hero">
+        <h1>🌿 PlantScan</h1>
+        <p>Pflanzenbild hochladen und Art, Pflege sowie Giftigkeit prüfen.</p>
     </div>
     """,
     unsafe_allow_html=True,
@@ -117,7 +171,7 @@ def get_num_classes_from_h5(model_path: str) -> int:
                   return int(ds.shape[1])
   except Exception:
     pass
-  return 5
+  return len(DEFAULT_CLASSES)
 
 
 def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> None:
@@ -192,6 +246,8 @@ def load_labels(labels_path: str, num_classes: int) -> list[str]:
       return cleaned
   except FileNotFoundError:
     pass
+  if num_classes == len(DEFAULT_CLASSES):
+    return DEFAULT_CLASSES
   return [f"Klasse {i}" for i in range(num_classes)]
 
 
@@ -211,7 +267,7 @@ except Exception as e:
   st.stop()
 
 uploaded_file = st.file_uploader(
-    "Bild hochladen",
+    "Pflanzenbild hochladen",
     type=["jpg", "jpeg", "png", "webp"],
 )
 
@@ -219,7 +275,7 @@ if uploaded_file is not None:
   image = Image.open(uploaded_file)
   st.image(image, caption=uploaded_file.name, use_container_width=True)
 
-  with st.spinner("Analysiere..."):
+  with st.spinner("Analysiere Pflanze..."):
     input_tensor = preprocess_image(image)
     predictions = model.predict(input_tensor, verbose=0)[0]
 
@@ -229,19 +285,40 @@ if uploaded_file is not None:
 
   sorted_indices = np.argsort(predictions)[::-1]
   top_idx = int(sorted_indices[0])
+  top_label = labels[top_idx]
   top_prob = float(predictions[top_idx]) * 100.0
 
   st.markdown(
       f"""
-      <div class="clean-card">
-          <div class="clean-kicker">Ergebnis</div>
-          <div class="clean-title">{labels[top_idx]}</div>
-          <div class="clean-sub">Wahrscheinlichkeit: {top_prob:.2f} %</div>
+      <div class="result-box">
+          <div class="result-tag">Erkannte Pflanze</div>
+          <div class="result-name">{top_label}</div>
+          <div class="result-prob">Sicherheit: {top_prob:.2f} %</div>
       </div>
       """,
       unsafe_allow_html=True,
   )
 
+  details = PLANT_INFO.get(top_label, PLANT_INFO["Unbekannt"])
+  st.markdown(
+      f"""
+      <div class="info-card">
+          <h4>🌱 Steckbrief</h4>
+          <p>{details["beschreibung"]}</p>
+      </div>
+      <div class="info-card">
+          <h4>💧 Pflege</h4>
+          <p>{details["pflege"]}</p>
+      </div>
+      <div class="info-card">
+          <h4>⚠️ Giftigkeit & Hinweis</h4>
+          <p>{details["giftigkeit"]}</p>
+      </div>
+      """,
+      unsafe_allow_html=True,
+  )
+
+  st.markdown("### Wahrscheinlichkeiten")
   for idx in sorted_indices:
     prob = float(predictions[idx])
     st.markdown(f"**{labels[idx]}** — {prob * 100:.2f} %")
