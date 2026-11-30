@@ -1,8 +1,10 @@
+import h5py
 import numpy as np
 from PIL import Image
 import streamlit as st
 import tensorflow as tf
-from tensorflow.keras.layers import DepthwiseConv2D as BaseDepthwiseConv2D
+from tensorflow.keras import layers, models
+from tensorflow.keras.applications import MobileNetV2
 
 st.set_page_config(page_title="Modell-Analyse", layout="centered")
 st.title("Bildklassifikation mit Teachable-Machine-Modell")
@@ -12,20 +14,85 @@ LABELS_PATH = "labels.txt"
 IMG_SIZE = (224, 224)
 
 
-class DepthwiseConv2D(BaseDepthwiseConv2D):
+def get_num_classes_from_h5(model_path: str) -> int:
+  try:
+    with h5py.File(model_path, "r") as f:
+      for name in f.get("model_weights", {}):
+        if "Dense2" in name:
+          grp = f["model_weights"][name]
+          for k in grp.keys():
+            sub = grp[k]
+            if isinstance(sub, h5py.Dataset) and sub.ndim == 2:
+              return int(sub.shape[1])
+            if isinstance(sub, h5py.Group):
+              for ds_name in sub.keys():
+                ds = sub[ds_name]
+                if isinstance(ds, h5py.Dataset) and ds.ndim == 2:
+                  return int(ds.shape[1])
+  except Exception:
+    pass
+  return 5
 
-  def __init__(self, **kwargs):
-    kwargs.pop("groups", None)
-    super().__init__(**kwargs)
+
+def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> None:
+  """Lädt Gewichte aus der alten Keras-2.4-.h5-Struktur robust in das neu aufgebaute Modell."""
+  model.load_weights(model_path, by_name=True, skip_mismatch=True)
+
+  # Zusätzliches gezieltes Mapping für dense_Dense1 / dense_Dense2, falls abweichend benannt
+  try:
+    with h5py.File(model_path, "r") as f:
+      mw = f.get("model_weights")
+      if mw is None:
+        return
+      for target_name in ("dense_Dense1", "dense_Dense2"):
+        target_layer = model.get_layer(target_name)
+        for grp_name in mw.keys():
+          if target_name in grp_name:
+            grp = mw[grp_name]
+            kernel, bias = None, None
+            for sub_key in grp.keys():
+              sub = grp[sub_key]
+              if isinstance(sub, h5py.Group):
+                for ds_name in sub.keys():
+                  arr = sub[ds_name][()]
+                  if arr.ndim == 2:
+                    kernel = arr
+                  elif arr.ndim == 1:
+                    bias = arr
+              elif isinstance(sub, h5py.Dataset):
+                arr = sub[()]
+                if arr.ndim == 2:
+                  kernel = arr
+                elif arr.ndim == 1:
+                  bias = arr
+            if kernel is not None and bias is not None:
+              target_layer.set_weights([kernel, bias])
+            elif kernel is not None:
+              target_layer.set_weights([kernel])
+  except Exception:
+    pass
 
 
 @st.cache_resource
 def load_classifier_model(model_path: str):
-  return tf.keras.models.load_model(
-      model_path,
-      custom_objects={"DepthwiseConv2D": DepthwiseConv2D},
-      compile=False,
+  num_classes = get_num_classes_from_h5(model_path)
+
+  base_model = MobileNetV2(
+      input_shape=(224, 224, 3), include_top=False, weights="imagenet"
   )
+  base_model.trainable = False
+
+  inputs = layers.Input(shape=(224, 224, 3))
+  x = base_model(inputs, training=False)
+  x = layers.GlobalAveragePooling2D()(x)
+  x = layers.Dense(100, activation="relu", name="dense_Dense1")(x)
+  outputs = layers.Dense(num_classes, activation="softmax", name="dense_Dense2")(
+      x
+  )
+
+  model = models.Model(inputs=inputs, outputs=outputs)
+  _assign_weights_from_h5(model, model_path)
+  return model
 
 
 @st.cache_data
@@ -33,7 +100,6 @@ def load_labels(labels_path: str, num_classes: int) -> list[str]:
   try:
     with open(labels_path, "r", encoding="utf-8") as f:
       lines = [line.strip() for line in f if line.strip()]
-    # Falls Teachable-Machine-Format "0 Klasse A" vorliegt, führende ID entfernen
     cleaned = [
         line.split(" ", 1)[1]
         if (len(line.split(" ", 1)) == 2 and line.split(" ", 1)[0].isdigit())
@@ -50,7 +116,6 @@ def load_labels(labels_path: str, num_classes: int) -> list[str]:
 def preprocess_image(image: Image.Image) -> np.ndarray:
   rgb_image = image.convert("RGB").resize(IMG_SIZE)
   img_array = np.asarray(rgb_image, dtype=np.float32)
-  # Standard-Normalisierung für Teachable Machine (-1 bis 1)
   normalized = (img_array / 127.5) - 1.0
   return np.expand_dims(normalized, axis=0)
 
@@ -74,7 +139,6 @@ if uploaded_file is not None:
   input_tensor = preprocess_image(image)
   predictions = model.predict(input_tensor, verbose=0)[0]
 
-  # Falls Modell keine Softmax-Aktivierung am Ende hat, nachziehen
   if not np.isclose(np.sum(predictions), 1.0, atol=1e-2):
     exp_preds = np.exp(predictions - np.max(predictions))
     predictions = exp_preds / np.sum(exp_preds)
