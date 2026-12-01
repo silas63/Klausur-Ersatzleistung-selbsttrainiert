@@ -22,8 +22,8 @@ IMG_SIZE = (224, 224)
 DEFAULT_CLASSES = [
     "Raps",
     "Rose",
-    "Geflecktes Lungenkraut",
     "Zweiblättriges Schattenblümchen",
+    "Geflecktes Lungenkraut",
     "Unbekannt",
 ]
 
@@ -445,19 +445,6 @@ PLANT_INFO = {
             "• Schnitt: Im Frühjahr (zur Forsythienblüte) kräftig zurückschneiden und organisch düngen."
         ),
     },
-    "geflecktes lungenkraut": {
-        "name": "Geflecktes Lungenkraut (Pulmonaria officinalis)",
-        "description": (
-            "Eine mehrjährige heimische Waldpflanze aus der Familie der Raublattgewächse. Typisch "
-            "sind die weißlich gefleckten, rauen Blätter sowie die Blüten, die während der Blütezeit "
-            "ihre Farbe von Rosa zu Blauviolett wechseln."
-        ),
-        "care": (
-            "• Standort: Halbschattig bis schattig unter Gehölzen oder im Naturgarten.\n"
-            "• Boden & Gießen: Humoser, frischer bis leicht feuchter Boden; verträgt keine längere Trockenheit.\n"
-            "• Pflege: Sehr winterhart und ein wertvoller früher Nektarlieferant für Hummeln und Bienen."
-        ),
-    },
     "zweiblättriges schattenblümchen": {
         "name": "Zweiblättriges Schattenblümchen (Maianthemum bifolium)",
         "description": (
@@ -471,11 +458,24 @@ PLANT_INFO = {
             "• Pflege: Pflegeleichter Bodendecker für naturnahe Schattenbereiche."
         ),
     },
+    "geflecktes lungenkraut": {
+        "name": "Geflecktes Lungenkraut (Pulmonaria officinalis)",
+        "description": (
+            "Eine mehrjährige heimische Waldpflanze aus der Familie der Raublattgewächse. Typisch "
+            "sind die weißlich gefleckten, rauen Blätter sowie die Blüten, die während der Blütezeit "
+            "ihre Farbe von Rosa zu Blauviolett wechseln."
+        ),
+        "care": (
+            "• Standort: Halbschattig bis schattig unter Gehölzen oder im Naturgarten.\n"
+            "• Boden & Gießen: Humoser, frischer bis leicht feuchter Boden; verträgt keine längere Trockenheit.\n"
+            "• Pflege: Sehr winterhart und ein wertvoller früher Nektarlieferant für Hummeln und Bienen."
+        ),
+    },
     "unbekannt": {
         "name": "Unbekannt / Keine eindeutige Zuordnung",
         "description": (
             "Das hochgeladene Bild konnte keiner der vier trainierten Pflanzenarten (Raps, Rose, "
-            "Geflecktes Lungenkraut, Zweiblättriges Schattenblümchen) sicher zugeordnet werden oder "
+            "Zweiblättriges Schattenblümchen, Geflecktes Lungenkraut) sicher zugeordnet werden oder "
             "zeigt ein Motiv außerhalb dieser Klassen."
         ),
         "care": (
@@ -498,17 +498,17 @@ TOXICITY_INFO = {
         "details": "Echte Rosen sind für Menschen, Hunde und Katzen ungiftig. Lediglich die Stacheln können zu kleinen Hautverletzungen führen.",
         "audience": "Keine Giftwirkung bekannt",
     },
-    "geflecktes lungenkraut": {
-        "toxic": True,
-        "badge": "Schwach giftig / Vorsicht beim Verzehr",
-        "details": "Enthält in geringen Mengen leberschädliche Pyrrolizidinalkaloide sowie Gerbstoffe und Saponine. Vom unkontrollierten Verzehr wird abgeraten.",
-        "audience": "Menschen und Haustiere",
-    },
     "zweiblättriges schattenblümchen": {
         "toxic": True,
         "badge": "Leicht giftig",
         "details": "Enthält Saponine (insbesondere in den roten Beeren und unterirdischen Teilen). Beim Verzehr können Übelkeit, Erbrechen und Durchfall auftreten.",
         "audience": "Kinder und Haustiere",
+    },
+    "geflecktes lungenkraut": {
+        "toxic": True,
+        "badge": "Schwach giftig / Vorsicht beim Verzehr",
+        "details": "Enthält in geringen Mengen leberschädliche Pyrrolizidinalkaloide sowie Gerbstoffe und Saponine. Vom unkontrollierten Verzehr wird abgeraten.",
+        "audience": "Menschen und Haustiere",
     },
     "unbekannt": {
         "toxic": True,
@@ -666,6 +666,7 @@ else:
 if selected_file is not None:
   file_bytes = selected_file.getvalue()
   current_hash = hashlib.md5(file_bytes).hexdigest()
+  selected_file.seek(0)
   image = Image.open(selected_file)
 
   if st.session_state.image_hash != current_hash:
@@ -685,8 +686,21 @@ if selected_file is not None:
     top_res = results[0]
     second_res = results[1] if len(results) > 1 else top_res
 
-    plant_data = get_plant_information(top_res["label"])
-    tox_data = get_toxicity_information(top_res["label"])
+    display_label = top_res["label"]
+    display_confidence = top_res["confidence"]
+    if display_confidence < 45.0 and any(
+        normalize_name(lbl) == "unbekannt" for lbl in labels
+    ):
+      unk_item = next(
+          (r for r in results if normalize_name(r["label"]) == "unbekannt"),
+          None,
+      )
+      if unk_item is not None:
+        display_label = unk_item["label"]
+        display_confidence = unk_item["confidence"]
+
+    plant_data = get_plant_information(display_label)
+    tox_data = get_toxicity_information(display_label)
 
     st.markdown(
         '<div class="section-heading">Analyse-Ergebnis</div>',
@@ -705,7 +719,7 @@ if selected_file is not None:
       st.metric(
           label="Top-Erkennung",
           value=plant_data["name"],
-          delta=f"{top_res['confidence']:.1f} % Sicherheit",
+          delta=f"{display_confidence:.1f} % Sicherheit",
       )
       st.metric(
           label="Zweitwahrscheinlichste Klasse",
@@ -725,7 +739,7 @@ if selected_file is not None:
         f"""
         <div class="card-container">
             <div class="result-name">{safe_name}</div>
-            <div class="muted">Übereinstimmung: {top_res['confidence']:.2f} %</div>
+            <div class="muted">Übereinstimmung: {display_confidence:.2f} %</div>
             <hr/>
             <div class="info-block-title">🌱 Beschreibung</div>
             <div class="info-block-text">{safe_desc}</div>
