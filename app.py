@@ -315,7 +315,7 @@ st.markdown(
 
 
 # ============================================================
-# EIGENES MODELL LADEN (ROBUSTER H5-LOADER FÜR KERAS 3)
+# EIGENES MODELL LADEN (EXAKTE TOP-LAYER-ZUORDNUNG)
 # ============================================================
 
 
@@ -335,11 +335,12 @@ def get_num_classes_from_h5(model_path: str) -> int:
   try:
     with h5py.File(model_path, "r") as f:
       datasets = _collect_h5_datasets(f.get("model_weights", f))
-      dense_2d = [arr for _, arr in datasets if arr.ndim == 2]
-      if dense_2d:
-        for arr in reversed(dense_2d):
-          if 2 <= arr.shape[1] <= 100:
-            return int(arr.shape[1])
+      for _, arr in reversed(datasets):
+        if arr.ndim == 2 and arr.shape[0] == 100 and 2 <= arr.shape[1] <= 100:
+          return int(arr.shape[1])
+      for _, arr in reversed(datasets):
+        if arr.ndim == 2 and 2 <= arr.shape[1] <= 100:
+          return int(arr.shape[1])
   except Exception:
     pass
   return len(DEFAULT_CLASSES)
@@ -364,22 +365,25 @@ def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> str | Non
       d1_layer = model.get_layer("dense_Dense1")
       d1_out = int(d1_layer.units)
       d1_k = next(
-          (arr for _, arr in reversed(kernels_2d) if arr.shape[1] == d1_out),
+          (
+              arr
+              for _, arr in reversed(kernels_2d)
+              if arr.shape == (1280, d1_out)
+          ),
           None,
       )
+      if d1_k is None:
+        d1_k = next(
+            (arr for _, arr in reversed(kernels_2d) if arr.shape[1] == d1_out),
+            None,
+        )
       if d1_k is not None:
-        d1_in = int(d1_k.shape[0])
         d1_b = next(
             (arr for _, arr in reversed(biases_1d) if arr.shape == (d1_out,)),
             None,
         )
-        if d1_b is not None:
-          d1_layer.set_weights([d1_k, d1_b])
-        else:
-          d1_layer.set_weights([d1_k])
+        d1_layer.set_weights([d1_k, d1_b] if d1_b is not None else [d1_k])
         loaded_dense1 = True
-      else:
-        d1_in = 1280
 
       d2_layer = model.get_layer("dense_Dense2")
       d2_out = int(d2_layer.units)
@@ -391,20 +395,12 @@ def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> str | Non
           ),
           None,
       )
-      if d2_k is None:
-        d2_k = next(
-            (arr for _, arr in reversed(kernels_2d) if arr.shape[1] == d2_out),
-            None,
-        )
       if d2_k is not None:
         d2_b = next(
             (arr for _, arr in reversed(biases_1d) if arr.shape == (d2_out,)),
             None,
         )
-        if d2_b is not None:
-          d2_layer.set_weights([d2_k, d2_b])
-        else:
-          d2_layer.set_weights([d2_k])
+        d2_layer.set_weights([d2_k, d2_b] if d2_b is not None else [d2_k])
         loaded_dense2 = True
 
   except Exception as exc:
