@@ -350,16 +350,31 @@ def _find_matching_bias(
     biases_1d: list[tuple[str, np.ndarray]],
     kernel_name: str,
     units: int,
-) -> np.ndarray | None:
+    dtype,
+) -> np.ndarray:
   parent_path = kernel_name.rsplit("/", 1)[0] if "/" in kernel_name else ""
   if parent_path:
     for b_name, b_arr in biases_1d:
       if b_arr.shape == (units,) and b_name.startswith(parent_path):
-        return b_arr
-  return next(
+        return b_arr.astype(dtype)
+  matched = next(
       (b_arr for _, b_arr in reversed(biases_1d) if b_arr.shape == (units,)),
       None,
   )
+  if matched is not None:
+    return matched.astype(dtype)
+  return np.zeros((units,), dtype=dtype)
+
+
+def _apply_dense_weights(
+    layer: tf.keras.layers.Dense,
+    kernel: np.ndarray,
+    bias: np.ndarray,
+) -> None:
+  if layer.use_bias:
+    layer.set_weights([kernel, bias])
+  else:
+    layer.set_weights([kernel])
 
 
 def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> str | None:
@@ -388,10 +403,15 @@ def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> str | Non
           ),
           None,
       )
+      if d1_match is None:
+        d1_match = next(
+            (arr for arr in reversed(kernels_2d) if arr[1].shape[1] == d1_out),
+            None,
+        )
       if d1_match is not None:
         d1_name, d1_k = d1_match
-        d1_b = _find_matching_bias(biases_1d, d1_name, d1_out)
-        d1_layer.set_weights([d1_k, d1_b] if d1_b is not None else [d1_k])
+        d1_b = _find_matching_bias(biases_1d, d1_name, d1_out, d1_k.dtype)
+        _apply_dense_weights(d1_layer, d1_k, d1_b)
         loaded_dense1 = True
 
       d2_layer = model.get_layer("dense_Dense2")
@@ -404,10 +424,19 @@ def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> str | Non
           ),
           None,
       )
+      if d2_match is None:
+        d2_match = next(
+            (
+                (name, arr)
+                for name, arr in reversed(kernels_2d)
+                if arr.shape[1] == d2_out
+            ),
+            None,
+        )
       if d2_match is not None:
         d2_name, d2_k = d2_match
-        d2_b = _find_matching_bias(biases_1d, d2_name, d2_out)
-        d2_layer.set_weights([d2_k, d2_b] if d2_b is not None else [d2_k])
+        d2_b = _find_matching_bias(biases_1d, d2_name, d2_out, d2_k.dtype)
+        _apply_dense_weights(d2_layer, d2_k, d2_b)
         loaded_dense2 = True
 
   except Exception as exc:
