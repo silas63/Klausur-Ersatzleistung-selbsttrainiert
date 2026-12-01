@@ -44,6 +44,7 @@ DEFAULTS = {
     "plant_results": None,
     "image_hash": None,
     "analysis_error": None,
+    "weight_warning": None,
 }
 
 for key, value in DEFAULTS.items():
@@ -314,64 +315,97 @@ st.markdown(
 
 
 # ============================================================
-# EIGENES MODELL LADEN (KOMPATIBEL MIT PYTHON 3.14 / KERAS 3)
+# EIGENES MODELL LADEN (ROBUSTER H5-LOADER)
 # ============================================================
+
+
+def _collect_h5_datasets(obj, prefix="", out=None):
+  if out is None:
+    out = []
+  if isinstance(obj, h5py.Dataset):
+    out.append((prefix, obj[()]))
+  elif isinstance(obj, h5py.Group):
+    for key in obj.keys():
+      new_prefix = f"{prefix}/{key}" if prefix else key
+      _collect_h5_datasets(obj[key], new_prefix, out)
+  return out
 
 
 def get_num_classes_from_h5(model_path: str) -> int:
   try:
     with h5py.File(model_path, "r") as f:
-      for name in f.get("model_weights", {}):
-        if "Dense2" in name:
-          grp = f["model_weights"][name]
-          for k in grp.keys():
-            sub = grp[k]
-            if isinstance(sub, h5py.Dataset) and sub.ndim == 2:
-              return int(sub.shape[1])
-            if isinstance(sub, h5py.Group):
-              for ds_name in sub.keys():
-                ds = sub[ds_name]
-                if isinstance(ds, h5py.Dataset) and ds.ndim == 2:
-                  return int(ds.shape[1])
+      datasets = _collect_h5_datasets(f.get("model_weights", f))
+      dense_2d = [arr for _, arr in datasets if arr.ndim == 2]
+      if dense_2d:
+        # Die letzte 2D-Matrix im Top-Bereich ist typischerweise (in_features, num_classes)
+        for arr in reversed(dense_2d):
+          if 2 <= arr.shape[1] <= 100:
+            return int(arr.shape[1])
   except Exception:
     pass
   return len(DEFAULT_CLASSES)
 
 
-def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> None:
-  model.load_weights(model_path, by_name=True, skip_mismatch=True)
+def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> str | None:
   try:
-    with h5py.File(model_path, "r") as f:
-      mw = f.get("model_weights")
-      if mw is None:
-        return
-      for target_name in ("dense_Dense1", "dense_Dense2"):
-        target_layer = model.get_layer(target_name)
-        for grp_name in mw.keys():
-          if target_name in grp_name:
-            grp = mw[grp_name]
-            kernel, bias = None, None
-            for sub_key in grp.keys():
-              sub = grp[sub_key]
-              if isinstance(sub, h5py.Group):
-                for ds_name in sub.keys():
-                  arr = sub[ds_name][()]
-                  if arr.ndim == 2:
-                    kernel = arr
-                  elif arr.ndim == 1:
-                    bias = arr
-              elif isinstance(sub, h5py.Dataset):
-                arr = sub[()]
-                if arr.ndim == 2:
-                  kernel = arr
-                elif arr.ndim == 1:
-                  bias = arr
-            if kernel is not None and bias is not None:
-              target_layer.set_weights([kernel, bias])
-            elif kernel is not None:
-              target_layer.set_weights([kernel])
+    model.load_weights(model_path, by_name=True, skip_mismatch=True)
   except Exception:
     pass
+
+  loaded_dense1 = False
+  loaded_dense2 = False
+
+  try:
+    with h5py.File(model_path, "r") as f:
+      datasets = _collect_h5_datasets(f.get("model_weights", f))
+
+      # Kandidaten nach (ndim, shape) gruppieren
+      kernels_2d = [(name, arr) for name, arr in datasets if arr.ndim == 2]
+      biases_1d = [(name, arr) for name, arr in datasets if arr.ndim == 1]
+
+      d1_layer = model.get_layer("dense_Dense1")
+      d1_in, d1_out = d1_layer.input_shape[-1], d1_layer.units
+      d1_k = next(
+          (arr for _, arr in reversed(kernels_2d) if arr.shape == (d1_in, d1_out)),
+          None,
+      )
+      d1_b = next(
+          (arr for _, arr in reversed(biases_1d) if arr.shape == (d1_out,)),
+          None,
+      )
+      if d1_k is not None:
+        if d1_b is not None:
+          d1_layer.set_weights([d1_k, d1_b])
+        else:
+          d1_layer.set_weights([d1_k])
+        loaded_dense1 = True
+
+      d2_layer = model.get_layer("dense_Dense2")
+      d2_in, d2_out = d2_layer.input_shape[-1], d2_layer.units
+      d2_k = next(
+          (arr for _, arr in reversed(kernels_2d) if arr.shape == (d2_in, d2_out)),
+          None,
+      )
+      d2_b = next(
+          (arr for _, arr in reversed(biases_1d) if arr.shape == (d2_out,)),
+          None,
+      )
+      if d2_k is not None:
+        if d2_b is not None:
+          d2_layer.set_weights([d2_k, d2_b])
+        else:
+          d2_layer.set_weights([d2_k])
+        loaded_dense2 = True
+
+  except Exception as exc:
+    return f"Hinweis beim Zuordnen der H5-Gewichte: {exc}"
+
+  if not (loaded_dense1 and loaded_dense2):
+    return (
+        "Hinweis: Nicht alle Top-Schichtgewichte konnten eindeutig zugeordnet "
+        f"werden (Dense1={loaded_dense1}, Dense2={loaded_dense2})."
+    )
+  return None
 
 
 @st.cache_resource(show_spinner=False)
@@ -391,8 +425,8 @@ def load_model():
   )
 
   model = models.Model(inputs=inputs, outputs=outputs)
-  _assign_weights_from_h5(model, MODEL_PATH)
-  return model
+  warning_msg = _assign_weights_from_h5(model, MODEL_PATH)
+  return model, warning_msg
 
 
 @st.cache_data(show_spinner=False)
@@ -613,7 +647,8 @@ st.markdown(
 # ============================================================
 
 try:
-  model = load_model()
+  model, weight_warning = load_model()
+  st.session_state.weight_warning = weight_warning
   num_classes = int(model.output_shape[-1])
   labels = load_labels(LABELS_PATH, num_classes)
 except Exception as e:
@@ -686,26 +721,16 @@ if selected_file is not None:
     top_res = results[0]
     second_res = results[1] if len(results) > 1 else top_res
 
-    display_label = top_res["label"]
-    display_confidence = top_res["confidence"]
-    if display_confidence < 45.0 and any(
-        normalize_name(lbl) == "unbekannt" for lbl in labels
-    ):
-      unk_item = next(
-          (r for r in results if normalize_name(r["label"]) == "unbekannt"),
-          None,
-      )
-      if unk_item is not None:
-        display_label = unk_item["label"]
-        display_confidence = unk_item["confidence"]
-
-    plant_data = get_plant_information(display_label)
-    tox_data = get_toxicity_information(display_label)
+    plant_data = get_plant_information(top_res["label"])
+    tox_data = get_toxicity_information(top_res["label"])
 
     st.markdown(
         '<div class="section-heading">Analyse-Ergebnis</div>',
         unsafe_allow_html=True,
     )
+
+    if st.session_state.weight_warning:
+      st.warning(st.session_state.weight_warning)
 
     col_img, col_metrics = st.columns([1.05, 1.15], gap="large")
     with col_img:
@@ -719,7 +744,7 @@ if selected_file is not None:
       st.metric(
           label="Top-Erkennung",
           value=plant_data["name"],
-          delta=f"{display_confidence:.1f} % Sicherheit",
+          delta=f"{top_res['confidence']:.1f} % Sicherheit",
       )
       st.metric(
           label="Zweitwahrscheinlichste Klasse",
@@ -739,7 +764,7 @@ if selected_file is not None:
         f"""
         <div class="card-container">
             <div class="result-name">{safe_name}</div>
-            <div class="muted">Übereinstimmung: {display_confidence:.2f} %</div>
+            <div class="muted">Übereinstimmung: {top_res['confidence']:.2f} %</div>
             <hr/>
             <div class="info-block-title">🌱 Beschreibung</div>
             <div class="info-block-text">{safe_desc}</div>
