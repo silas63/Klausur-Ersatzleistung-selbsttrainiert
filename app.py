@@ -315,7 +315,7 @@ st.markdown(
 
 
 # ============================================================
-# EIGENES MODELL LADEN (EXAKTE TOP-LAYER-ZUORDNUNG)
+# EIGENES MODELL LADEN (TEACHABLE MACHINE KOMPATIBEL)
 # ============================================================
 
 
@@ -346,6 +346,22 @@ def get_num_classes_from_h5(model_path: str) -> int:
   return len(DEFAULT_CLASSES)
 
 
+def _find_matching_bias(
+    biases_1d: list[tuple[str, np.ndarray]],
+    kernel_name: str,
+    units: int,
+) -> np.ndarray | None:
+  parent_path = kernel_name.rsplit("/", 1)[0] if "/" in kernel_name else ""
+  if parent_path:
+    for b_name, b_arr in biases_1d:
+      if b_arr.shape == (units,) and b_name.startswith(parent_path):
+        return b_arr
+  return next(
+      (b_arr for _, b_arr in reversed(biases_1d) if b_arr.shape == (units,)),
+      None,
+  )
+
+
 def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> str | None:
   try:
     model.load_weights(model_path, by_name=True, skip_mismatch=True)
@@ -364,42 +380,33 @@ def _assign_weights_from_h5(model: tf.keras.Model, model_path: str) -> str | Non
 
       d1_layer = model.get_layer("dense_Dense1")
       d1_out = int(d1_layer.units)
-      d1_k = next(
+      d1_match = next(
           (
-              arr
-              for _, arr in reversed(kernels_2d)
+              (name, arr)
+              for name, arr in reversed(kernels_2d)
               if arr.shape == (1280, d1_out)
           ),
           None,
       )
-      if d1_k is None:
-        d1_k = next(
-            (arr for _, arr in reversed(kernels_2d) if arr.shape[1] == d1_out),
-            None,
-        )
-      if d1_k is not None:
-        d1_b = next(
-            (arr for _, arr in reversed(biases_1d) if arr.shape == (d1_out,)),
-            None,
-        )
+      if d1_match is not None:
+        d1_name, d1_k = d1_match
+        d1_b = _find_matching_bias(biases_1d, d1_name, d1_out)
         d1_layer.set_weights([d1_k, d1_b] if d1_b is not None else [d1_k])
         loaded_dense1 = True
 
       d2_layer = model.get_layer("dense_Dense2")
       d2_out = int(d2_layer.units)
-      d2_k = next(
+      d2_match = next(
           (
-              arr
-              for _, arr in reversed(kernels_2d)
+              (name, arr)
+              for name, arr in reversed(kernels_2d)
               if arr.shape == (d1_out, d2_out)
           ),
           None,
       )
-      if d2_k is not None:
-        d2_b = next(
-            (arr for _, arr in reversed(biases_1d) if arr.shape == (d2_out,)),
-            None,
-        )
+      if d2_match is not None:
+        d2_name, d2_k = d2_match
+        d2_b = _find_matching_bias(biases_1d, d2_name, d2_out)
         d2_layer.set_weights([d2_k, d2_b] if d2_b is not None else [d2_k])
         loaded_dense2 = True
 
@@ -597,8 +604,11 @@ def get_toxicity_information(label: str) -> dict:
 
 
 def preprocess_image(image: Image.Image) -> np.ndarray:
-  fixed_img = ImageOps.exif_transpose(image).convert("RGB").resize(IMG_SIZE)
-  img_array = np.asarray(fixed_img, dtype=np.float32)
+  fixed_img = ImageOps.exif_transpose(image).convert("RGB")
+  fitted_img = ImageOps.fit(
+      fixed_img, IMG_SIZE, method=Image.Resampling.LANCZOS
+  )
+  img_array = np.asarray(fitted_img, dtype=np.float32)
   normalized = (img_array / 127.5) - 1.0
   return np.expand_dims(normalized, axis=0)
 
