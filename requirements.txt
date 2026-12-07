@@ -1,6 +1,6 @@
+
 streamlit
 tensorflow==2.15.1
-keras==2.15.0
 numpy<2
 h5py
 Pillow
