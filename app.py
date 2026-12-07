@@ -1,3 +1,4 @@
+
 import hashlib
 import html
 import re
@@ -172,35 +173,45 @@ st.markdown(
 
 
 # ============================================================
-# ORIGINALMODELL AUS DER TEACHABLE-MACHINE-H5-DATEI LADEN
+# MODELL AUS DER TEACHABLE-MACHINE-H5-DATEI LADEN
 # ============================================================
 
 @st.cache_resource(show_spinner=False)
 def load_model():
-    """Lädt die in der H5-Datei gespeicherte Originalarchitektur und Gewichte."""
+    """Lädt die gespeicherte Modellarchitektur und ihre Gewichte."""
     try:
         with h5py.File(MODEL_PATH, "r") as h5_file:
             model_config = h5_file.attrs.get("model_config")
 
         if model_config is None:
             raise ValueError(
-                "In der H5-Datei wurde keine gespeicherte Modellarchitektur gefunden."
+                "In der H5-Datei wurde keine Modellarchitektur gefunden."
             )
 
         if isinstance(model_config, bytes):
             model_config = model_config.decode("utf-8")
 
-        # Die Architektur stammt direkt aus der Originaldatei.
-        model = tf.keras.models.model_from_json(model_config)
+        # Hilft älteren Teachable-Machine-Modellen beim
+        # Zuordnen der gespeicherten Keras-Klassen.
+        custom_objects = {
+            "Sequential": tf.keras.Sequential,
+            "Functional": tf.keras.Model,
+        }
 
-        # Die dazugehörigen Originalgewichte laden.
+        model = tf.keras.models.model_from_json(
+            model_config,
+            custom_objects=custom_objects,
+        )
+
+        # Originalgewichte aus derselben H5-Datei laden.
         model.load_weights(MODEL_PATH)
 
         num_classes = int(model.output_shape[-1])
+
         if num_classes != len(DEFAULT_CLASSES):
             raise ValueError(
-                f"Das Modell besitzt {num_classes} Ausgabeklassen, "
-                f"erwartet werden {len(DEFAULT_CLASSES)}."
+                f"Das Modell besitzt {num_classes} Ausgabeklassen. "
+                f"Erwartet werden {len(DEFAULT_CLASSES)}."
             )
 
         return model
@@ -223,8 +234,10 @@ def load_labels(labels_path: str, num_classes: int) -> list[str]:
         ) from exc
 
     cleaned = []
+
     for line in lines:
         parts = line.split(" ", 1)
+
         if len(parts) == 2 and parts[0].isdigit():
             cleaned.append(parts[1].strip())
         else:
@@ -306,35 +319,51 @@ PLANT_INFO = {
     },
 }
 
+
 TOXICITY_INFO = {
     "raps": {
         "toxic": False,
         "badge": "Keine typische Giftwirkung bekannt",
-        "details": "Die Erkennung ist keine Sicherheitsprüfung. Pflanzenteile nicht allein aufgrund der App-Ausgabe verzehren.",
+        "details": (
+            "Die Erkennung ist keine Sicherheitsprüfung. Pflanzenteile nicht "
+            "allein aufgrund der App-Ausgabe verzehren."
+        ),
         "audience": "Menschen & Haustiere",
     },
     "rose": {
         "toxic": False,
         "badge": "Keine typische Giftwirkung bekannt",
-        "details": "Die Erkennung ist keine Sicherheitsprüfung. Pflanzenteile nicht allein aufgrund der App-Ausgabe verzehren.",
+        "details": (
+            "Die Erkennung ist keine Sicherheitsprüfung. Pflanzenteile nicht "
+            "allein aufgrund der App-Ausgabe verzehren."
+        ),
         "audience": "Menschen & Haustiere",
     },
     "zweiblättriges schattenblümchen": {
         "toxic": True,
         "badge": "Vorsicht – nicht verzehren",
-        "details": "Das Zweiblättrige Schattenblümchen gilt als schwach giftig. Bei unbekannten Pflanzen grundsätzlich auf den Verzehr verzichten.",
+        "details": (
+            "Bei unbekannten Pflanzen grundsätzlich auf den Verzehr verzichten. "
+            "Die App kann die Pflanzenart nicht sicher bestätigen."
+        ),
         "audience": "Menschen und Haustiere",
     },
     "geflecktes lungenkraut": {
         "toxic": True,
         "badge": "Vorsicht – nicht verzehren",
-        "details": "Vom Verzehr wird vorsichtshalber abgeraten. Die App-Ausgabe ersetzt keine sichere botanische Bestimmung.",
+        "details": (
+            "Vom Verzehr wird vorsichtshalber abgeraten. Die App-Ausgabe ersetzt "
+            "keine sichere botanische Bestimmung."
+        ),
         "audience": "Menschen und Haustiere",
     },
     "unbekannt": {
         "toxic": True,
         "badge": "Vorsicht bei unbekannten Pflanzen",
-        "details": "Da die Pflanze nicht eindeutig bestimmt wurde, sollte sie nicht verzehrt werden.",
+        "details": (
+            "Da die Pflanze nicht eindeutig bestimmt wurde, sollte sie nicht "
+            "verzehrt werden."
+        ),
         "audience": "Menschen und Haustiere",
     },
 }
@@ -354,6 +383,7 @@ def normalize_name(name: str) -> str:
 
 def get_plant_information(label: str) -> dict:
     norm = normalize_name(label)
+
     if norm in PLANT_INFO:
         return PLANT_INFO[norm]
 
@@ -364,12 +394,16 @@ def get_plant_information(label: str) -> dict:
     return {
         "name": label,
         "description": f"Erkannte Klasse: {label}.",
-        "care": "• Standort: Heller bis halbschattiger Platz.\n• Gießen: Mäßig und bedarfsgerecht.",
+        "care": (
+            "• Standort: Heller bis halbschattiger Platz.\n"
+            "• Gießen: Mäßig und bedarfsgerecht."
+        ),
     }
 
 
 def get_toxicity_information(label: str) -> dict:
     norm = normalize_name(label)
+
     if norm in TOXICITY_INFO:
         return TOXICITY_INFO[norm]
 
@@ -383,18 +417,28 @@ def get_toxicity_information(label: str) -> dict:
 def preprocess_image(image: Image.Image) -> np.ndarray:
     fixed_img = ImageOps.exif_transpose(image).convert("RGB")
 
-    # Teachable Machine erwartet 224x224 Pixel und Werte im Bereich -1 bis +1.
-    # Das Bild wird auf das Modellformat skaliert.
-    resized_img = fixed_img.resize(IMG_SIZE, Image.Resampling.BILINEAR)
+    # Teachable Machine: 224x224 Pixel, Wertebereich -1 bis +1.
+    resized_img = fixed_img.resize(
+        IMG_SIZE,
+        Image.Resampling.BILINEAR,
+    )
+
     img_array = np.asarray(resized_img, dtype=np.float32)
     normalized = (img_array / 127.5) - 1.0
 
     return np.expand_dims(normalized, axis=0)
 
 
-def analyze_image(image: Image.Image, model, labels: list[str]) -> list[dict]:
+def analyze_image(
+    image: Image.Image,
+    model,
+    labels: list[str],
+) -> list[dict]:
+
     input_tensor = preprocess_image(image)
-    predictions = np.asarray(model.predict(input_tensor, verbose=0)[0])
+    predictions = np.asarray(
+        model.predict(input_tensor, verbose=0)[0]
+    )
 
     if predictions.ndim != 1 or len(predictions) != len(labels):
         raise ValueError(
@@ -402,14 +446,17 @@ def analyze_image(image: Image.Image, model, labels: list[str]) -> list[dict]:
         )
 
     if not np.all(np.isfinite(predictions)):
-        raise ValueError("Das Modell hat ungültige Vorhersagewerte geliefert.")
+        raise ValueError(
+            "Das Modell hat ungültige Vorhersagewerte geliefert."
+        )
 
-    # Das Teachable-Machine-Modell gibt bereits Softmax-Wahrscheinlichkeiten aus.
     sorted_indices = np.argsort(predictions)[::-1]
 
     results = []
+
     for idx in sorted_indices:
         prob = float(predictions[int(idx)])
+
         results.append({
             "label": labels[int(idx)],
             "confidence": prob * 100.0,
@@ -461,8 +508,11 @@ try:
     model = load_model()
     num_classes = int(model.output_shape[-1])
     labels = load_labels(LABELS_PATH, num_classes)
+
 except Exception as exc:
-    st.error(f"Fehler beim Laden des Modells ({MODEL_PATH}): {exc}")
+    st.error(
+        f"Fehler beim Laden des Modells ({MODEL_PATH}): {exc}"
+    )
     st.stop()
 
 
@@ -497,6 +547,11 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+
+# ============================================================
+# AUSWAHL: UPLOAD ODER KAMERA
+# ============================================================
+
 btn_col1, btn_col2 = st.columns(2)
 
 with btn_col1:
@@ -510,7 +565,9 @@ with btn_col2:
 selected_file = None
 
 if st.session_state.view == "camera":
-    selected_file = st.camera_input("Foto mit Kamera aufnehmen")
+    selected_file = st.camera_input(
+        "Foto mit Kamera aufnehmen"
+    )
 else:
     selected_file = st.file_uploader(
         "Pflanzenbild hier ablegen oder auswählen (JPG, PNG, WEBP)",
@@ -523,39 +580,61 @@ else:
 # ============================================================
 
 if selected_file is not None:
+
     file_bytes = selected_file.getvalue()
     current_hash = hashlib.md5(file_bytes).hexdigest()
     image = Image.open(selected_file)
 
     if st.session_state.image_hash != current_hash:
+
         with st.spinner("Analysiere Pflanzenbild..."):
             try:
                 st.session_state.plant_results = analyze_image(
-                    image, model, labels
+                    image,
+                    model,
+                    labels,
                 )
+
                 st.session_state.image_hash = current_hash
                 st.session_state.analysis_error = None
+
             except Exception as err:
                 st.session_state.analysis_error = str(err)
                 st.session_state.plant_results = None
 
     if st.session_state.analysis_error:
-        st.error(f"Analyse fehlgeschlagen: {st.session_state.analysis_error}")
+
+        st.error(
+            f"Analyse fehlgeschlagen: "
+            f"{st.session_state.analysis_error}"
+        )
 
     elif st.session_state.plant_results:
+
         results = st.session_state.plant_results
         top_res = results[0]
-        second_res = results[1] if len(results) > 1 else top_res
 
-        plant_data = get_plant_information(top_res["label"])
-        tox_data = get_toxicity_information(top_res["label"])
+        second_res = (
+            results[1] if len(results) > 1 else top_res
+        )
+
+        plant_data = get_plant_information(
+            top_res["label"]
+        )
+
+        tox_data = get_toxicity_information(
+            top_res["label"]
+        )
 
         st.markdown(
             '<div class="section-heading">Analyse-Ergebnis</div>',
             unsafe_allow_html=True,
         )
 
-        col_img, col_metrics = st.columns([1.05, 1.15], gap="large")
+        col_img, col_metrics = st.columns(
+            [1.05, 1.15],
+            gap="large",
+        )
 
         with col_img:
             st.image(
@@ -565,11 +644,16 @@ if selected_file is not None:
             )
 
         with col_metrics:
+
             st.metric(
                 label="Top-Erkennung",
                 value=plant_data["name"],
-                delta=f"{top_res['confidence']:.1f} % Modell-Konfidenz",
+                delta=(
+                    f"{top_res['confidence']:.1f} % "
+                    "Modell-Konfidenz"
+                ),
             )
+
             st.metric(
                 label="Zweitwahrscheinlichste Klasse",
                 value=second_res["label"],
@@ -577,7 +661,9 @@ if selected_file is not None:
             )
 
         badge_cls = (
-            "tox-badge-warn" if tox_data["toxic"] else "tox-badge-safe"
+            "tox-badge-warn"
+            if tox_data["toxic"]
+            else "tox-badge-safe"
         )
 
         safe_name = html.escape(plant_data["name"])
@@ -622,8 +708,12 @@ if selected_file is not None:
         )
 
         for item in results:
+
             st.markdown(
                 f"**{html.escape(item['label'])}** — "
                 f"{item['confidence']:.2f} %"
             )
-            st.progress(min(max(item["prob"], 0.0), 1.0))
+
+            st.progress(
+                min(max(item["prob"], 0.0), 1.0)
+            )
